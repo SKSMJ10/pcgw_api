@@ -2,6 +2,7 @@ import logging
 import logging.config
 import httpx
 import sentry_sdk
+from sentry_sdk.types import SamplingContext
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse, HTMLResponse
 from app.core.logging import LOGGING_CONFIG
@@ -17,11 +18,31 @@ from pymongo.errors import PyMongoError
 logging.config.dictConfig(LOGGING_CONFIG)
 logger = logging.getLogger(__name__)
 
+
+def traces_sampler(sampling_context: SamplingContext) -> float:
+    parent_sampling_decision = sampling_context.get("parent_sampled")
+    if parent_sampling_decision is not None:
+        return float(parent_sampling_decision)
+
+    span_ctx = sampling_context.get("transaction_context", {})
+    name = span_ctx.get("name")
+
+    if name and any(
+        path in name for path in ("/health", "/docs", "/openapi.json", "/favicon.ico")
+    ):
+        return 0.0
+
+    if name and "/api" in name:
+        return 1.0
+
+    return 0.2
+
+
 # Sentry setup
 sentry_sdk.init(
     dsn=settings.sentry_dsn,
     enable_logs=True,
-    traces_sample_rate=1.0,
+    traces_sampler=traces_sampler,
 )
 
 
@@ -56,7 +77,7 @@ async def lifespan(app: FastAPI):
     # Initialize Beanie
     try:
         await init_beanie(
-            database=client.pcgw_db,
+            database=client[settings.mongo_db],
             document_models=[GameDocument, SearchDocument],
         )
         logger.info("Beanie initialized successfully!")
