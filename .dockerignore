@@ -4,12 +4,12 @@
 Dockerfile
 .dockerignore
 
-__pycache__/
+**/__pycache__/
 .venv/
 .env
 
 .ruff_cache/
-.uv_cache/
+**/.uv_cache/
 .pytest_cache/
 
 .vscode/
