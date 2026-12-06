@@ -2,8 +2,13 @@ import re
 import httpx
 import asyncio
 from bs4 import BeautifulSoup, Tag
-from urllib.parse import urljoin
+from itertools import zip_longest
+from urllib.parse import urljoin, quote
 from app.scraper.utils import sluggify, request_with_retries
+
+
+class GameNotFoundError(Exception):
+    """Raised when a page ID doesn't exist/is not related to a game's page on PCGW."""
 
 
 class Game:
@@ -33,13 +38,19 @@ class Game:
         )
         response_data = response.json()
         if "error" in response_data:
-            err_info = response_data["error"].get("info", "Unknown Mediawiki error.")
+            err = response_data["error"]
+            err_code, err_info = (
+                err.get("code", ""),
+                err.get("info", "Unknown MediaWiki Error"),
+            )
+            if err_code in ("missingtitle", "nosuchpageid"):
+                raise GameNotFoundError(f"{self.pid} not found : {err_info}")
             raise RuntimeError(f"PCGW Parse error: {err_info}")
 
         data = response_data.get("parse", {})
 
         if not data:
-            raise ValueError(f"No parse data found for {self.pid}.")
+            raise GameNotFoundError(f"No parse data found for {self.pid}.")
 
         content, self._title = data["text"]["*"], data["title"]
         self._soup = BeautifulSoup(content, "html.parser")
@@ -75,7 +86,7 @@ class Game:
                 full_url = urljoin(self.BASE_URL, href)
             elif href and href.startswith("#"):
                 full_url = urljoin(
-                    self.BASE_URL, f"{self.title.replace(' ', '_')}{href}"
+                    self.BASE_URL, f"wiki/{quote(self.title.replace(' ', '_'))}{href}"
                 )
             else:
                 full_url = href
@@ -126,7 +137,7 @@ class Game:
     def clean_cargo_query(self, response: dict) -> dict:
         cargo_query = response.get("cargoquery", [])
         if not cargo_query or not (cleaned := cargo_query[0].get("title")):
-            raise ValueError(f"No cargo gamedata found for {self.pid}.")
+            raise GameNotFoundError(f"No cargo gamedata found for {self.pid}.")
 
         for key, value in cleaned.items():
             if key == "name":
@@ -136,15 +147,17 @@ class Game:
                 cleaned[key] = None
                 continue
 
-            cleaned_value = (
-                re.sub(r"[^:,]+:", "", value.replace(";", ",")).strip().split(",")
+            cleaned_value = re.split(
+                r"\s*(?:[,;]\s*)+", (re.sub(r"[^,:;]+:", "", value).strip(" ,;"))
             )
             cleaned[key] = cleaned_value
 
-        platforms = cleaned.get("Available on", []) or ["TBA"]
-        release_dates = cleaned.get("released", []) or ["TBA"]
+        platforms = cleaned.get("Available on") or ["TBA"]
+        release_dates = cleaned.get("released") or ["TBA"]
 
-        cleaned["released"] = dict(zip(platforms, release_dates))
+        cleaned["released"] = dict(
+            zip_longest(platforms, release_dates, fillvalue="TBA")
+        )  # zip_longest avoids the shortcoming of standard zip function by filling in values for shorter list
         return cleaned
 
     async def info(self) -> dict:
@@ -266,14 +279,14 @@ class Game:
                 self._clean_tags(exec_data[-1], strip=True),
             )
             version = []
-            for index, data in enumerate(exec_data[1:-1]):
+            for header, data in zip(exec_headers, exec_data[1:-1]):
                 div = data.find("div")
                 support_class = div.get("class", []) if div else []
                 if "tickcross-true" in support_class:
-                    version.append(exec_headers[index])
+                    version.append(header)
 
                 elif "tickcross-hackable" in support_class:
-                    version.append(f"{exec_headers[index]} (Hackable)")
+                    version.append(f"{header} (Hackable)")
 
             result["executable"][sluggify(platform)] = {
                 "name": platform,

@@ -65,7 +65,7 @@ class ApiMiddlewareResponse(BaseModel):
 
 class InfoResponse(BaseModel):
     name: str
-    developers: list[str]
+    developers: list[str] | None = None
     engines: list[str] | None = None
     released: dict[str, date | str]
     publishers: list[str] | None = None
@@ -93,7 +93,7 @@ class GameResponse(BaseModel):
     info: InfoResponse
     api: dict[str, ApiData]
     executable: dict[str, ExecutableData]
-    middleware: dict[str, MiddlewareData] | None = None
+    middleware: dict[str, MiddlewareData]
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -108,7 +108,7 @@ class GameDocument(Document):
     info: InfoResponse
     api: dict[str, ApiData]
     executable: dict[str, ExecutableData]
-    middleware: dict[str, MiddlewareData] | None = None
+    middleware: dict[str, MiddlewareData]
 
     class Settings:
         name = "games"

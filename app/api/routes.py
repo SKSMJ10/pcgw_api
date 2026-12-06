@@ -4,7 +4,9 @@ import sentry_sdk
 from fastapi import APIRouter, Request, Depends, Query, HTTPException, status
 from datetime import datetime, timedelta, UTC
 from pydantic import ValidationError
+from pydantic.types import PositiveInt
 from app.api.auth import verify_api_key
+from app.scraper.game import GameNotFoundError
 from app.scraper.client import PCGamingWiki
 from app.schemas.models import (
     VideoResponse,
@@ -27,7 +29,7 @@ def get_pcgw(request: Request) -> PCGamingWiki:
 
 
 async def get_game_data(
-    page_id: int,
+    page_id: PositiveInt,
     force_refresh: bool = Query(
         default=False,
         description="Force fetch the fresh data from PCGW, bypassing the cache",
@@ -64,9 +66,8 @@ async def get_game_data(
                 detail="Data validation error while parsing received response.",
             )
 
-        except ValueError as exc:
-            logger.warning(f"Game ID {page_id} not found on PCGW.")
-            sentry_sdk.capture_exception(exc)
+        except GameNotFoundError as exc:
+            logger.warning(f"Game ID {page_id} not found on PCGW. {exc}")
             raise HTTPException(status_code=404, detail="Game not found")
 
         except httpx.TimeoutException as exc:
@@ -193,7 +194,7 @@ async def get_info(data: dict = Depends(get_game_data)):
 
 
 @router.delete(path="/game/{page_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_game(page_id: int):
+async def delete_game(page_id: PositiveInt):
     cached_game = await GameDocument.get(page_id)
 
     if cached_game is None:
